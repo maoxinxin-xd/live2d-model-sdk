@@ -1,0 +1,59 @@
+{
+  "name": "live2d-model-sdk",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./node": {
+      "types": "./dist/node.d.ts",
+      "import": "./dist/node.js"
+    }
+  },
+  "scripts": {
+    "test": "tsx --test tests/*.test.ts",
+    "bench": "tsx examples/bench.ts",
+    "project": "tsx examples/project.ts",
+    "edit": "tsx examples/edit.ts",
+    "sheet": "tsx examples/sheet.ts",
+    "artifact": "tsc --noCheck && node scripts/declarations.mjs && npm pack --ignore-scripts --pack-destination artifacts",
+    "consumer": "tsx scripts/consumer.mjs"
+  },
+  "dependencies": {
+    "@ikijs/editor": "0.47.0",
+    "@ikijs/engine": "0.16.0",
+    "@ikijs/format": "0.15.0",
+    "fast-png": "6.4.0"
+  },
+  "devDependencies": {
+    "@doki-land/live2d-renderer": "0.1.0",
+    "@types/node": "22.19.1",
+    "prettier": "3.6.2",
+    "tsx": "4.23.16",
+    "typescript": "5.9.3"
+  },
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "vendor/stretchy/LICENSE",
+    "vendor/stretchy/moc3writer.js",
+    "vendor/stretchy/moc3writer.d.ts",
+    "docs/IKI-LICENSE",
+    "docs/architecture.md",
+    "docs/results.md",
+    "docs/commands.md",
+    "docs/writer.patch",
+    "examples/consumer.mjs",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md"
+  ],
+  "license": "MIT",
+  "description": "Editable 2D character documents, automatic rigging and sampled MOC3 export in TypeScript",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/maoxinxin-xd/live2d-model-sdk.git"
+  }
+}

@@ -1,0 +1,60 @@
+diff --git a/vendor/stretchy/moc3writer.js b/vendor/stretchy/moc3writer.js
+index 902c6a6..cb08aaf 100644
+--- a/vendor/stretchy/moc3writer.js
++++ b/vendor/stretchy/moc3writer.js
+@@ -798,6 +798,10 @@ function buildSectionData(input) {
+     canvasFlag: 0,
+   };
+ 
++  if (input.bake) {
++    if (numWarpDeformers) throw Error('Expected flattened meshes');
++    setBakedMeshes({sections, counts, canvas}, meshParts, paramList);
++  }
+   return { sections, counts, canvas };
+ }
+ 
+@@ -919,3 +923,44 @@ function writeSection(w, elemType, data, count) {
+     w.writeStringArray(data);
+   }
+ }
++
++// Opt-in, pre-sampled ArtMesh grids. The first axis varies fastest.
++// One shared binding per parameter. Points are in centered, Y-up pixels.
++function setBakedMeshes({sections:s, counts:c, canvas}, meshes, params) {
++  const put = (key, data) => s.set(key, data);
++  const flatKeys=[], begins=[], sizes=[], indices=[], bands=[], lengths=[];
++  const forms=[], starts=[], xy=[], opacity=[], positions=[], orders=[];
++  const masks=[], maskStarts=[], maskSizes=[];
++  for (const p of params) {
++    if (!p.keys?.length || p.keys.some((k,i)=>!Number.isFinite(k) || (i && k<=p.keys[i-1]))) throw Error('Bad keys '+p.id);
++    begins.push(flatKeys.length); sizes.push(p.keys.length); flatKeys.push(...p.keys);
++  }
++  for (const [i,m] of meshes.entries()) {
++    const {axes, frames, clips} = m.baked;
++    if (axes.some(a=>!params[a]) || frames.length !== axes.reduce((n,a)=>n*sizes[a],1)) throw Error('Bad grid '+m.id);
++    bands.push(indices.length); lengths.push(axes.length); indices.push(...axes);
++    starts.push(opacity.length); forms.push(frames.length);
++    for (const frame of frames) {
++      if (frame.xy.length !== 2*m.mesh.vertices.length || !Number.isFinite(frame.alpha)) throw Error('Bad frame '+m.id);
++      positions.push(xy.length); opacity.push(frame.alpha); orders.push(200+meshes.length-1-i);
++      for(const [j,v] of frame.xy.entries()) { if(!Number.isFinite(v)) throw Error('NaN'); xy.push((j%2 ? -v : v)/canvas.pixelsPerUnit); }
++    }
++    maskStarts.push(clips.length ? masks.length : 0); maskSizes.push(clips.length);
++    for(const id of clips){const k=meshes.findIndex(p=>p.id===id);if(k<0||k===i)throw Error('Bad mask '+id);masks.push(k);}
++  }
++  for(let i=0;i<c[COUNT_IDX.PARTS];i++){bands.push(0);lengths.push(0);}
++  if(!masks.length)masks.push(-1);
++  c[COUNT_IDX.ART_MESH_KEYFORMS]=opacity.length; c[COUNT_IDX.KEYFORM_POSITIONS]=xy.length;
++  c[COUNT_IDX.KEYFORM_BINDINGS]=params.length; c[COUNT_IDX.KEYFORM_BINDING_INDICES]=indices.length;
++  c[COUNT_IDX.KEYS]=flatKeys.length; c[COUNT_IDX.DRAWABLE_MASKS]=masks.length;
++  put('parameter.decimal_places',params.map(()=>4));
++  put('art_mesh.ids',meshes.map(m=>m.id));
++  put('art_mesh.keyform_begin_indices',starts); put('art_mesh.keyform_counts',forms);
++  put('art_mesh_keyform.opacities',opacity); put('art_mesh_keyform.draw_orders',orders);
++  put('art_mesh_keyform.keyform_position_begin_indices',positions); put('keyform_position.xys',xy);
++  put('keyform_binding_band.begin_indices',bands); put('keyform_binding_band.counts',lengths);
++  put('keyform_binding_index.indices',indices); put('keyform_binding.keys_begin_indices',begins);
++  put('keyform_binding.keys_counts',sizes); put('keys.values',flatKeys);
++  put('parameter.keyform_binding_begin_indices',params.map((_,i)=>i)); put('parameter.keyform_binding_counts',params.map(()=>1));
++  put('art_mesh.mask_begin_indices',maskStarts); put('art_mesh.mask_counts',maskSizes); put('drawable_mask.art_mesh_indices',masks);
++}
