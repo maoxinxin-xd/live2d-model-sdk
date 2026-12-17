@@ -27,3 +27,22 @@ describe 只读概要和参数名，query 可按角色或侧别过滤，inspect 
 一次 patch 必须含 1–128 个更改。工作副本通过验证后整体替换，成功返回方向、操作及各部件前后摘要。set 通过 Iki EditorDocument 的可逆命令执行。局部校正在 Iki 求值后进行，保留拓扑。批次、undo、redo 成功各增版本 1。撤销后再写会截断重做。save 返回 schema live2d-model-sdk/1 JSON，含原始模型、语义、PNG、操作历史及游标。open 重放恢复，未合并长历史。单进程版本保护不提供跨进程文件锁。
 
 冲突为 VERSION_CONFLICT。参数错误为 UNKNOWN_PARAMETER、INVALID_KEY，索引错误为 INVALID_VERTEX，越界历史为 HISTORY_BOUNDARY。index 从 0 起，批内命令失败可定位。直接调用 change、render、exportModel 会抛异常。保存和导出由调用方控制，request 不触发文件写入。
+
+## 0.2.0 转向
+
+以下各行是按顺序发送的独立请求，假定当前版本为 0。turn 与局部修改可以组成同一原子批次，返回 turnDiff。describe 返回策略及告警。inspect 的 turnFeature 给出已启用策略使用的部件语义、中心和半径。
+
+~~~json
+{"op":"patch","base":0,"changes":[{"op":"turn","options":{"strategy":"styled","strength":0.7}}]}
+{"op":"describe"}
+{"op":"diagnose","pose":{"ParamAngleX":20,"ParamAngleY":-25,"ParamEyeROpen":0.01}}
+{"op":"patch","base":1,"changes":[{"op":"turn","options":{"strategy":"tps"}}]}
+{"op":"patch","base":2,"changes":[{"op":"turn","options":{"strategy":"iki"}}]}
+~~~
+
+每次 turn 完整替换策略选项。已有 shift 和 key 在转向之后叠加。set 直接修改基础变换，若改变部件位置需重新提交 turn 刷新锚点。启用过策略且源配置或历史仍含 turn 时保存为 live2d-model-sdk/2。0.2.0 可打开旧版 /1，旧版无法读取 /2。保存配置和历史，重开时重新生成几何和缓存。
+
+- 左右以角色为准。非标准 ID 可在构造 Character 时给语义覆盖，或在 options.semantics 中按 ID 提供仅用于转向的覆盖，例如 {"part42":{"role":"eye","side":"left"}}。role 支持 face、eye、iris、lash、lash_closed、lash_smile、brow、nose、mouth、blush、ear、freckle。ignore 保留原绑定。头发、身体及未选中的部件沿用 Iki。
+- options.axes 可覆盖 yaw、pitch、left、right，默认依次为 ParamAngleX、ParamAngleY、ParamEyeROpen、ParamEyeLOpen。正 X 向屏幕右，负 Y 低头，角度在 ±30 内，眼开度 0 到 1。需要正面实心脸、双眼和有效轴。虹膜必须由同侧眼白裁剪。未分层的闭眼线条不会自动生成。NO_CLOSED_STROKE 表示闭眼时眼白淡出，NO_NOSE 表示无单独鼻子，IKI_ONLY 表示该角色语义未参与面部转向。
+- styled 的 strength 在 0 到 1 之间。0 会消除脸部转向位移，若需原绑定请选 iki。tps 的 pins 最多 96 个。at 是中性画布中心为原点、Y 向上的像素坐标，depth 是可选深度，yawDelta、pitchDelta 是对应正向 30 度时追加的二维像素位移，负向反号。与 shift 的 Y 方向相反。重复位置以最后一个为准，接近共线或过密可能导致病态拟合。
+- 参数缺失、遮罩错误或锚点不可解时，批次返回 INVALID_TURN、原因和失败索引。直接调用 withTurn 会抛出带原因的异常。勿就地修改返回的 turn 或缓存数据，切换时请重新调用 API。

@@ -1,6 +1,6 @@
 {
   "name": "live2d-model-sdk",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "exports": {
@@ -20,7 +20,8 @@
     "edit": "tsx examples/edit.ts",
     "sheet": "tsx examples/sheet.ts",
     "artifact": "tsc --noCheck && node scripts/declarations.mjs && npm pack --ignore-scripts --pack-destination artifacts",
-    "consumer": "tsx scripts/consumer.mjs"
+    "consumer": "tsx scripts/consumer.mjs",
+    "turn": "tsx examples/turn.ts"
   },
   "dependencies": {
     "@ikijs/editor": "0.47.0",

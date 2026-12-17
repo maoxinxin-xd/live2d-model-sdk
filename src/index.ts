@@ -66,7 +66,9 @@ export function exportModel(rig: Rig, options: Options = {}) {
     {
       Target: "Parameter",
       Name: "EyeBlink",
-      Ids: ["ParamEyeLOpen", "ParamEyeROpen"],
+      Ids: model.turn
+        ? [model.turn.axes.right, model.turn.axes.left]
+        : ["ParamEyeLOpen", "ParamEyeROpen"],
     },
     { Target: "Parameter", Name: "LipSync", Ids: ["ParamMouthOpenY"] },
   ]
@@ -91,6 +93,17 @@ export function exportModel(rig: Rig, options: Options = {}) {
   if (bytes > limits.maxBytes)
     throw new BudgetError([...warnings, "BYTE_LIMIT total " + bytes]);
   const report = {
+    turn: {
+      strategy: model.turn?.options.strategy ?? "iki",
+      strength: model.turn?.options.strength,
+      warnings: model.turn?.warnings.slice() ?? [],
+    },
+    limits: {
+      pixelError: limits.pixelError,
+      alphaError: limits.alphaError,
+      maxFrames: limits.maxFrames,
+      maxBytes: limits.maxBytes,
+    },
     measured,
     refinements,
     bytes,
@@ -122,3 +135,5 @@ export {
   type Request,
 } from "./document.ts";
 export { render, compare, type Crop } from "./render.ts";
+export { withTurn, type TurnOptions } from "./turn.ts";
+export type { Pin, Point } from "./tps.ts";

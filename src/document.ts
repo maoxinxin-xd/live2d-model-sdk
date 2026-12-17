@@ -1,3 +1,4 @@
+import { semantic, resolveTurn, type TurnOptions } from "./turn.ts";
 import { EditorDocument, SetPartTransform, SetPartOrder } from "@ikijs/editor";
 import { parseIkiModel, type IkiPart } from "@ikijs/format";
 import { type Rig, rgba } from "./rig.ts";
@@ -5,6 +6,7 @@ import type { Correction, EditableModel } from "./corrections.ts";
 import { evaluate, type Pose } from "./sampling.ts";
 export type Semantic = { role: string; side: "left" | "right" | "center" };
 export type Operation =
+  | { op: "turn"; options: TurnOptions }
   | ({ op: "shift" } & Omit<Correction, "parameter" | "value">)
   | ({ op: "key"; parameter: string; value: number } & Correction)
   | {
@@ -40,20 +42,17 @@ export class DocumentError extends Error {
 function check(ok: unknown, code: string): asserts ok {
   if (!ok) throw new DocumentError(code, code);
 }
-function semantic(p: IkiPart): Semantic {
-  const m = /^(.*)_(L|R)$/.exec(p.id);
-  return {
-    role: m?.[1] ?? p.id,
-    side: m ? (m[2] === "R" ? "left" : "right") : "center",
-  };
-}
 function b64(bytes: Uint8Array) {
   let s = "";
   for (let i = 0; i < bytes.length; i += 16384)
     s += String.fromCharCode(...bytes.subarray(i, i + 16384));
   return btoa(s);
 }
-function apply(editor: EditorDocument, edits: Correction[], op: Operation) {
+function apply(
+  editor: EditorDocument,
+  edits: Correction[],
+  op: Exclude<Operation, { op: "turn" }>,
+) {
   check(
     op && typeof op === "object" && typeof op.part === "string",
     "INVALID_COMMAND",
@@ -134,7 +133,8 @@ export class Character {
   #version = 0;
   constructor(rig: Rig, overrides: Record<string, Semantic> = {}) {
     this.#source = structuredClone(rig);
-    this.#current = parseIkiModel(rig.model);
+    const { turn, ...source } = rig.model;
+    this.#current = parseIkiModel(source);
     this.#source.model = this.#current;
     check(
       !(rig.model as EditableModel).corrections?.length,
@@ -154,6 +154,8 @@ export class Character {
     }
     for (const p of this.#current.parts)
       check(this.#source.images.has(p.id), "MISSING_TEXTURE");
+    if (turn)
+      this.#current.turn = resolveTurn(this.#source, turn.options, this.#sem);
   }
   get version() {
     return this.#version;
@@ -164,9 +166,17 @@ export class Character {
       images: this.#source.images,
     });
   }
+  #schema() {
+    return this.#source.model.turn ||
+      this.#history.some((batch) => batch.some((op) => op.op === "turn"))
+      ? 2
+      : 1;
+  }
   describe() {
     return {
-      schema: 1,
+      schema: this.#schema(),
+      turn: structuredClone(this.#current.turn?.options ?? { strategy: "iki" }),
+      warnings: this.#current.turn?.warnings.slice() ?? [],
       version: this.version,
       name: this.#current.name,
       canvas: { ...this.#current.canvas },
@@ -210,6 +220,9 @@ export class Character {
     return structuredClone({
       id,
       ...this.#sem.get(id),
+      turnFeature: structuredClone(
+        this.#current.turn?.features.find((f) => f.id === id),
+      ),
       transform: p.transform,
       order: p.order,
       vertices: (p.mesh?.vertices.length ?? 8) / 2,
@@ -266,7 +279,7 @@ export class Character {
       );
     }
     const pts = evaluate(this.#current, pose);
-    const issues: string[] = [];
+    const issues: string[] = this.#current.turn?.warnings.slice() ?? [];
     for (const [id, { xy, alpha }] of pts) {
       if (!xy.every(Number.isFinite) || !Number.isFinite(alpha))
         issues.push("NONFINITE " + id);
@@ -285,9 +298,24 @@ export class Character {
   #replay(base: EditableModel, changes: Operation[]) {
     const editor = new EditorDocument(structuredClone(base)),
       edits = structuredClone(base.corrections ?? []);
+    let turn = base.turn;
     for (const [i, op] of changes.entries())
       try {
-        apply(editor, edits, op);
+        if (op?.op === "turn") {
+          check(
+            Object.keys(op).every((k) => k === "op" || k === "options"),
+            "UNKNOWN_FIELD",
+          );
+          try {
+            turn = resolveTurn(
+              { model: editor.getModel(), images: this.#source.images },
+              op.options,
+              this.#sem,
+            );
+          } catch (e) {
+            throw new DocumentError("INVALID_TURN", String(e));
+          }
+        } else apply(editor, edits, op);
       } catch (e) {
         throw new DocumentError(
           e instanceof DocumentError ? e.code : "INVALID_OPERATION",
@@ -297,6 +325,7 @@ export class Character {
       }
     const model: EditableModel = parseIkiModel(editor.getModel());
     if (edits.length) model.corrections = edits;
+    if (turn) model.turn = turn;
     return model;
   }
   change(c: Change) {
@@ -323,7 +352,9 @@ export class Character {
         next = this.#replay(next, batch);
       this.#cursor = cursor;
     }
-    const diff = [...new Set(changed.map((op) => op.part))].map((id) => {
+    const diff = [
+      ...new Set(changed.flatMap((op) => (op.op === "turn" ? [] : [op.part]))),
+    ].map((id) => {
       const summary = (m: EditableModel) => {
         const p = m.parts.find((p) => p.id === id)!;
         return {
@@ -334,11 +365,18 @@ export class Character {
       };
       return { id, before: summary(this.#current), after: summary(next) };
     });
+    const turnDiff = changed.some((op) => op.op === "turn")
+      ? structuredClone({
+          before: this.#current.turn?.options ?? { strategy: "iki" },
+          after: next.turn?.options ?? { strategy: "iki" },
+        })
+      : undefined;
     this.#current = next;
     this.#version++;
     return {
       version: this.version,
       diff,
+      turnDiff,
       operations: structuredClone(changed),
       direction: c.op,
     };
@@ -376,10 +414,12 @@ export class Character {
       if (k < 0) k = blobs.push(b) - 1;
       return [id, k];
     });
+    const { turn, ...source } = this.#source.model;
     return JSON.stringify({
-      schema: "live2d-model-sdk/1",
+      schema: "live2d-model-sdk/" + this.#schema(),
+      turn: turn?.options,
       version: this.version,
-      model: this.#source.model,
+      model: source,
       semantics: Object.fromEntries(this.#sem),
       blobs: blobs.map(b64),
       images,
@@ -390,7 +430,8 @@ export class Character {
   static open(json: string) {
     const j = JSON.parse(json);
     check(
-      j.schema === "live2d-model-sdk/1" &&
+      ["live2d-model-sdk/1", "live2d-model-sdk/2"].includes(j.schema) &&
+        !j.model?.turn &&
         Array.isArray(j.history) &&
         Number.isSafeInteger(j.cursor) &&
         j.cursor >= 0 &&
@@ -408,6 +449,7 @@ export class Character {
       j.images.map(([id, k]: [string, number]) => [id, blobs[k]]),
     );
     const doc = new Character({ model: j.model, images }, j.semantics);
+    if (j.turn) doc.#current.turn = resolveTurn(doc.#source, j.turn, doc.#sem);
     for (const changes of j.history)
       doc.change({ op: "patch", base: doc.version, changes });
     while (doc.#cursor > j.cursor)

@@ -9,7 +9,7 @@ import {
 import { decode } from "fast-png";
 import assert from "node:assert/strict";
 import { evaluate, type Rig, type Pose } from "../src/index.ts";
-export function verify(rig: Rig, read: (n: string) => Uint8Array, runs = 128) {
+export function reader(rig: Rig, read: (n: string) => Uint8Array) {
   const model = rig.model,
     files = JSON.parse(
       new TextDecoder().decode(read("model.model3.json")),
@@ -37,6 +37,10 @@ export function verify(rig: Rig, read: (n: string) => Uint8Array, runs = 128) {
       masks: d.maskIndices.map((j) => ids[order[j]]),
     }));
   }
+  return { pose, axes, parts, model };
+}
+export function verify(rig: Rig, read: (n: string) => Uint8Array, runs = 128) {
+  const { pose, axes, parts, model } = reader(rig, read);
   const base = pose({}),
     motion: Record<string, number> = {};
   let masks = 0,

@@ -1,4 +1,5 @@
-import type { IkiModel, IkiPart } from "@ikijs/format";
+import type { TurnModel } from "./turn.ts";
+import type { IkiPart } from "@ikijs/format";
 export type Correction = {
   part: string;
   parameter?: string;
@@ -7,7 +8,7 @@ export type Correction = {
   dx: number;
   dy: number;
 };
-export type EditableModel = IkiModel & { corrections?: Correction[] };
+export type EditableModel = TurnModel & { corrections?: Correction[] };
 export function correct(
   model: EditableModel,
   p: IkiPart,

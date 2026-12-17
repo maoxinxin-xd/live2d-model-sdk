@@ -12,6 +12,7 @@ const response = doc.request({
   op: "patch",
   base: doc.version,
   changes: [
+    { op: "turn", options: { strategy: "styled" } },
     {
       op: "key",
       part: id,
@@ -26,6 +27,8 @@ assert(response.ok);
 const rig = Character.open(doc.save()).snapshot();
 assert(render(rig, { ParamEyeROpen: 0.5 }).length > 100);
 const out = exportModel(rig);
+assert.equal(out.report.turn.strategy, "styled");
+assert(out.report.parameters.some((p) => p.id === "ParamAngleY"));
 await save("result", out);
 assert.equal(readFileSync("result/model.moc3").toString("ascii", 0, 4), "MOC3");
 console.log("consumer OK", out.report.bytes);

@@ -1,13 +1,14 @@
+import type { TurnModel } from "./turn.ts";
 import {
   createLayerSetMeasurer,
   generateIkiFromLayerSet,
   parseLayerRoles,
   partIdsOfRole,
 } from "@ikijs/editor";
-import { parseIkiModel, type IkiModel } from "@ikijs/format";
+import { parseIkiModel } from "@ikijs/format";
 import { decode, encode } from "fast-png";
 export type Layer = { role: string; png: Uint8Array };
-export type Rig = { model: IkiModel; images: Map<string, Uint8Array> };
+export type Rig = { model: TurnModel; images: Map<string, Uint8Array> };
 export function rgba(png: Uint8Array) {
   if (png.byteLength < 24) throw Error("PNG_HEADER");
   const view = new DataView(png.buffer, png.byteOffset, png.byteLength);
@@ -50,7 +51,11 @@ export function fromIki(
   json: unknown,
   images: Map<string, Uint8Array> = new Map(),
 ): Rig {
-  if (json && typeof json === "object" && "corrections" in json)
+  if (
+    json &&
+    typeof json === "object" &&
+    ("corrections" in json || "turn" in json)
+  )
     throw Error("USE_CHARACTER_OPEN");
   const model = parseIkiModel(json),
     out = new Map(images),

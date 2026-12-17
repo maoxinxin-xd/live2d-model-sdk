@@ -1,3 +1,4 @@
+import { turnFrames, blinkAxis, floor, type TurnModel } from "./turn.ts";
 import { correct, type EditableModel } from "./corrections.ts";
 import { landParts } from "@ikijs/engine";
 import type { IkiModel, IkiPart } from "@ikijs/format";
@@ -24,7 +25,41 @@ export const defaults = {
   atlasLimit: 4096,
   strict: true,
 };
-export function evaluate(model: IkiModel, pose: Pose, parts = model.parts) {
+export function evaluate(model: TurnModel, pose: Pose, parts = model.parts) {
+  return evaluated(model, pose, parts);
+}
+// Reuse a single mesh's expression across angular samples, only inside one bake.
+function evaluated(
+  model: TurnModel,
+  pose: Pose,
+  parts: IkiPart[],
+  cache?: Map<string, Frame>,
+) {
+  const base = (q: Pose, subset: IkiPart[]) => {
+    if (!cache || subset.length !== 1) return raw(model, q, subset);
+    const id = subset[0].id,
+      key = JSON.stringify([id, q]);
+    let frame = cache.get(key);
+    if (!frame) {
+      frame = raw(model, q, subset).get(id)!;
+      if (cache.size >= 2048) cache.delete(cache.keys().next().value!);
+      cache.set(key, frame);
+    }
+    return new Map([[id, frame]]);
+  };
+  const frames = model.turn
+    ? turnFrames(model.turn, pose, parts, base)
+    : base(pose, parts);
+  if ((model as EditableModel).corrections?.length)
+    for (const p of parts) {
+      const frame = frames.get(p.id)!;
+      const xy = cache ? frame.xy.slice() : frame.xy;
+      correct(model, p, pose, xy);
+      if (cache) frames.set(p.id, { ...frame, xy });
+    }
+  return frames;
+}
+function raw(model: IkiModel, pose: Pose, parts: IkiPart[]) {
   const points = landParts(
     model,
     pose,
@@ -43,7 +78,7 @@ export function evaluate(model: IkiModel, pose: Pose, parts = model.parts) {
               (param.max - param.min);
         a *= b.from + (b.to - b.from) * Math.min(1, Math.max(0, t));
       }
-    correct(model, p, pose, points.get(p.id)!);
+
     result.set(p.id, {
       xy: points.get(p.id)!,
       alpha: Math.min(1, Math.max(0, a)),
@@ -70,10 +105,19 @@ function diff(a: Frame, b: Frame, mid?: Frame, t = 0.5) {
     ),
   };
 }
-function driverKeys(model: IkiModel, p: IkiPart, id: string) {
+function driverKeys(model: TurnModel, p: IkiPart, id: string) {
   const keys: number[] = ((model as EditableModel).corrections ?? [])
     .filter((c) => c.part === p.id && c.parameter === id)
     .map((c) => c.value!);
+  const t = model.turn,
+    f = t?.features.find((f) => f.id === p.id);
+  if (t && f) {
+    if (blinkAxis(t, f) === id) keys.push(floor);
+    if (id === t.axes.yaw || id === t.axes.pitch) {
+      if (t.options.strategy === "styled") keys.push(-2, 2);
+      return { keys, linked: true };
+    }
+  }
   let linked = false;
   const links: Array<IkiPart | NonNullable<IkiModel["deformers"]>[number]> = [
     p,
@@ -96,8 +140,18 @@ function driverKeys(model: IkiModel, p: IkiPart, id: string) {
   }
   return { keys, linked: linked || keys.length > 0 };
 }
-export function sample(model: IkiModel, options: Options = {}) {
-  const o = { ...defaults, ...options };
+export function sample(model: TurnModel, options: Options = {}) {
+  const turn = model.turn;
+  const expressions = turn ? new Map<string, Frame>() : undefined;
+  const single = (pose: Pose, p: IkiPart) =>
+    evaluated(model, pose, [p], expressions).get(p.id)!;
+  const o = {
+    ...defaults,
+    ...(turn
+      ? { maxFrames: 4096, maxBytes: 32 * 1024 * 1024, pixelError: 2 }
+      : {}),
+    ...options,
+  };
   for (const key of [
     "maxFrames",
     "maxKeys",
@@ -118,9 +172,9 @@ export function sample(model: IkiModel, options: Options = {}) {
   )
     throw Error("BAD_LIMIT");
   const preferred = [
-    "ParamAngleX",
-    "ParamEyeLOpen",
-    "ParamEyeROpen",
+    ...(turn
+      ? [turn.axes.yaw, turn.axes.pitch, turn.axes.right, turn.axes.left]
+      : ["ParamAngleX", "ParamEyeLOpen", "ParamEyeROpen"]),
     "ParamMouthOpenY",
   ].filter((id) => model.parameters.some((p) => p.id === id));
   const corrected = ((model as EditableModel).corrections ?? []).flatMap((c) =>
@@ -292,7 +346,7 @@ export function sample(model: IkiModel, options: Options = {}) {
       if (item.axes.length < 2) continue;
       const q = item.part,
         grid = gridFor(item.axes),
-        ends = grid.map((v) => evaluate(model, v, [q]).get(q.id)!);
+        ends = grid.map((v) => single(v, q));
       let stride = 1;
       for (const i of item.axes) {
         const a = params[i],
@@ -303,9 +357,7 @@ export function sample(model: IkiModel, options: Options = {}) {
             if (index + 1 === keys.length) continue;
             for (const t of [0.25, 0.5, 0.75]) {
               const value = keys[index] + (keys[index + 1] - keys[index]) * t;
-              const mid = evaluate(model, { ...grid[j], [a.id]: value }, [
-                q,
-              ]).get(q.id)!;
+              const mid = single({ ...grid[j], [a.id]: value }, q);
               const d = diff(ends[j], ends[j + stride], mid, t),
                 score = Math.max(
                   (2 * d.px) / o.pixelError,
@@ -346,9 +398,7 @@ export function sample(model: IkiModel, options: Options = {}) {
   if (warnings.length && o.strict) throw new BudgetError(warnings);
   const meshes = plan.map(({ part, axes }) => {
     const grid = gridFor(axes);
-    const frames = grid.map(
-      (state) => evaluate(model, state, [part]).get(part.id)!,
-    );
+    const frames = grid.map((state) => single(state, part));
     return { part, axes, frames };
   });
   return {

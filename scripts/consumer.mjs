@@ -17,11 +17,11 @@ try {
     "--ignore-scripts",
     "--no-audit",
     "--no-fund",
-    resolve("artifacts/live2d-model-sdk-0.1.0.tgz"),
+    resolve("artifacts/live2d-model-sdk-0.2.0.tgz"),
   ]);
   const root = join(cwd, "node_modules/live2d-model-sdk");
   const manifest = JSON.parse(fs.readFileSync(join(root, "package.json")));
-  assert.equal(manifest.version, "0.1.0");
+  assert.equal(manifest.version, "0.2.0");
   assert.equal(manifest.license, "MIT");
   for (const file of [
     "LICENSE",
